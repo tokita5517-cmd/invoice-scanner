@@ -231,7 +231,7 @@ body{background:#0d1829;color:#e8edf5;font-family:'Hiragino Kaku Gothic ProN','N
 <div class="header">
   <div class="header-inner">
     <div class="logo">伝</div>
-    <div class="app-title">注文書スキャナー <span style="font-size:10px;font-weight:600;color:#5a7aa8;background:#1e3050;border-radius:4px;padding:1px 6px;vertical-align:middle">v63</span><span id="ro-badge" style="display:none;font-size:10px;font-weight:800;color:#0a1424;background:#f0c744;border-radius:4px;padding:2px 7px;margin-left:6px;vertical-align:middle">👁 閲覧専用</span></div>
+    <div class="app-title">注文書スキャナー <span style="font-size:10px;font-weight:600;color:#5a7aa8;background:#1e3050;border-radius:4px;padding:1px 6px;vertical-align:middle">v64</span><span id="ro-badge" style="display:none;font-size:10px;font-weight:800;color:#0a1424;background:#f0c744;border-radius:4px;padding:2px 7px;margin-left:6px;vertical-align:middle">👁 閲覧専用</span></div>
     <div class="total-badge">
       <div class="total-num" id="hd-count">0<span class="total-unit">枚</span></div>
       <div class="total-amt" id="hd-amt">0円(税抜)</div>
@@ -747,7 +747,7 @@ body{background:#0d1829;color:#e8edf5;font-family:'Hiragino Kaku Gothic ProN','N
 
 <script>
 // ── State ──────────────────────────────────────────────────────────────────
-const APP_VERSION = "v63";
+const APP_VERSION = "v64";
 let history = [];
 let taxRate = 10;
 let deleteTargetId = null;
@@ -2442,8 +2442,8 @@ async function restoreOrphan(idx) {
   if (!f) return;
   const frame = prompt("写真のフレーム番号（大きい数字）を入力してください");
   if (!frame) return;
-  const digits = String(frame).replace(/[^0-9]/g, "");
-  if (digits.length < 6) { alert("フレーム番号を確認してください。"); return; }
+  const digits = frameDigits(frame);
+  if (digits.length < 6) { alert(`フレーム番号を確認してください。\n\nいま入力されているのは「${digits || "（空欄）"}」です。`); return; }
   const item = { id: f.id, frame_number: digits, note: "写真から復元", company: "",
                  added_at: new Date(f.id).toISOString(), added_by: getDeviceLabel(), has_photo: true };
   const ok = await savePending(arr => arr.some(p => p.id === item.id) ? arr : arr.concat([item]));
@@ -2675,21 +2675,23 @@ async function savePending(mutate) {
 // 比較用に揃える。数字以外を落とし、先頭のゼロも無視する。
 // 実際のフレーム番号は7桁で先頭にゼロが付くことが多く、
 // 打ち忘れただけで一致しないのを防ぐため。
-function normFrame(s) {
-  const d = String(s || "").replace(/[^0-9]/g, "");
-  return d.replace(/^0+/, "") || d;
-}
+// 紙に書かれているとおりの数字。保存と桁数の確認はこちらを使う。
+function frameDigits(s) { return String(s || "").replace(/[^0-9]/g, ""); }
+
+// ★照合専用。先頭のゼロの有無で取り逃がさないために落とすが、
+//   これを桁数の確認に使うと 0083687 が5桁と数えられて弾かれる。
+function normFrame(s) { const d = frameDigits(s); return d.replace(/^0+/, "") || d; }
 
 async function addPending() {
   if (blockIfReadOnly()) return;
-  const frame = normFrame(document.getElementById("pd-frame").value);
+  const frame = frameDigits(document.getElementById("pd-frame").value);   // 紙のとおり
   const note  = document.getElementById("pd-note").value.trim();
   const co    = document.getElementById("pd-co").value;
   if (frame.length < 6) {
-    alert("フレーム番号を確認してください。\n作業依頼書の大きい数字（7桁）です。");
+    alert(`フレーム番号を確認してください。\n作業依頼書の大きい数字（7桁）です。\n\nいま入力されているのは「${frame || "（空欄）"}」です。`);
     return;
   }
-  if (pendingList.some(p => normFrame(p.frame_number) === frame)) {
+  if (pendingList.some(p => normFrame(p.frame_number) === normFrame(frame))) {
     alert("そのフレーム番号は、すでに発行待ちに入っています。");
     return;
   }
@@ -2732,10 +2734,12 @@ async function removePending(id, reason) {
 // スキャン保存後に呼ぶ。フレーム番号が一致する発行待ちを自動で消す。
 async function checkPendingMatch(entry) {
   if (readOnly) return;
+  const raw = frameDigits(entry && entry.frame_number);
   const f = normFrame(entry && entry.frame_number);
   // ★フレーム番号が読めなかった場合だけ、手動で照合してもらう。
   //   読めていて一致しないなら別の車なので、毎回ポップアップは出さない。
-  if (!f || f.length < 6) {
+  //   桁数は「紙のとおりの数字」で見る（先頭ゼロを落とすと読めた番号を見落とす）。
+  if (!raw || raw.length < 6) {
     if (pendingList.length > 0) setTimeout(() => openPendingPopup(true), 600);
     return;
   }
