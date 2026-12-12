@@ -231,7 +231,7 @@ body{background:#0d1829;color:#e8edf5;font-family:'Hiragino Kaku Gothic ProN','N
 <div class="header">
   <div class="header-inner">
     <div class="logo">伝</div>
-    <div class="app-title">注文書スキャナー <span style="font-size:10px;font-weight:600;color:#5a7aa8;background:#1e3050;border-radius:4px;padding:1px 6px;vertical-align:middle">v64</span><span id="ro-badge" style="display:none;font-size:10px;font-weight:800;color:#0a1424;background:#f0c744;border-radius:4px;padding:2px 7px;margin-left:6px;vertical-align:middle">👁 閲覧専用</span></div>
+    <div class="app-title">注文書スキャナー <span style="font-size:10px;font-weight:600;color:#5a7aa8;background:#1e3050;border-radius:4px;padding:1px 6px;vertical-align:middle">v66</span><span id="ro-badge" style="display:none;font-size:10px;font-weight:800;color:#0a1424;background:#f0c744;border-radius:4px;padding:2px 7px;margin-left:6px;vertical-align:middle">👁 閲覧専用</span></div>
     <div class="total-badge">
       <div class="total-num" id="hd-count">0<span class="total-unit">枚</span></div>
       <div class="total-amt" id="hd-amt">0円(税抜)</div>
@@ -368,6 +368,9 @@ body{background:#0d1829;color:#e8edf5;font-family:'Hiragino Kaku Gothic ProN','N
     </div>
 
     <div class="result-section" id="result-section">
+      <div id="pend-hint" onclick="openPendingPopup(true)"
+        style="display:none;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);
+               border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:12px;color:#fbbf24;cursor:pointer"></div>
       <div class="slip-row">
         <span class="slip-label">伝票番号</span>
         <span class="slip-value" id="res-slip">—</span>
@@ -747,7 +750,7 @@ body{background:#0d1829;color:#e8edf5;font-family:'Hiragino Kaku Gothic ProN','N
 
 <script>
 // ── State ──────────────────────────────────────────────────────────────────
-const APP_VERSION = "v64";
+const APP_VERSION = "v66";
 let history = [];
 let taxRate = 10;
 let deleteTargetId = null;
@@ -1328,6 +1331,7 @@ function switchTab(tab) {
   document.getElementById("tab-"+tab).classList.add("active");
   document.getElementById("recent-bar").style.display = (tab==="scan" && history.length>0) ? "flex" : "none";
   if(tab==="settings") updateStats();
+  if(tab==="scan") ensureScanButton();
   if(tab==="history") renderHistView();
   if(tab==="pending") { renderPending(); loadPending(); }
 }
@@ -1766,6 +1770,20 @@ function copyLog() {
 // ── Camera ─────────────────────────────────────────────────────────────────
 let cameraStream = null;
 
+
+// スキャン画面に戻ってきたとき、カメラが動いていないのに
+// 起動ボタンも無い、という行き止まりを作らないための保険。
+function ensureScanButton() {
+  const cam = document.getElementById("camera-view");
+  const btn = document.getElementById("btn-scan");
+  if (!cam || !btn) return;
+  const camRunning = cam.style.display !== "none" && !!cameraStream;
+  if (!camRunning) {
+    cam.style.display = "none";
+    btn.style.display = "block";
+  }
+}
+
 async function startCamera() {
   if (blockIfReadOnly()) return;
   isSaving = false;          // ★新しい撮影に入るのでロックを解除
@@ -1806,6 +1824,10 @@ function takePhoto() {
 
   if (cameraStream) { cameraStream.getTracks().forEach(t=>t.stop()); cameraStream=null; }
   document.getElementById("camera-view").style.display = "none";
+  // ★カメラを閉じたら必ず起動ボタンを戻す。
+  //   ここで戻さないと、OCRや保存の途中で流れが切れたときに
+  //   カメラも起動ボタンも無い行き止まりになり、再読み込みするまで撮影できない。
+  document.getElementById("btn-scan").style.display = "block";
 
   const MAX = 1600;   // ★小さい数字の潰れを防ぐため引き上げ
   let finalCanvas = canvas;
@@ -2562,6 +2584,17 @@ function closeGreenSlip() { document.getElementById("photo-viewer").classList.re
 
 
 // ── 未発行の表示とポップアップ ─────────────────────────────────────────────
+
+// 保存結果の下に出す、押さなければ何も起きない案内。
+// 連続スキャンを止めないことを最優先にする。
+function showPendingHint() {
+  const el = document.getElementById("pend-hint");
+  if (!el) return;
+  if (!pendingList || pendingList.length === 0) { el.style.display = "none"; return; }
+  el.style.display = "block";
+  el.innerHTML = `⏳ 発行待ちが${pendingList.length}件あります　<span style="color:#9fc0e8;font-weight:800">この伝票なら押す ›</span>`;
+}
+
 function renderPendingBanner() {
   const el = document.getElementById("pend-banner");
   if (!el) return;
@@ -2740,7 +2773,11 @@ async function checkPendingMatch(entry) {
   //   読めていて一致しないなら別の車なので、毎回ポップアップは出さない。
   //   桁数は「紙のとおりの数字」で見る（先頭ゼロを落とすと読めた番号を見落とす）。
   if (!raw || raw.length < 6) {
-    if (pendingList.length > 0) setTimeout(() => openPendingPopup(true), 600);
+    // ★以前はここでポップアップを全画面に出していた。
+    //   保存直後はカメラが再起動するため、連続スキャンのたびに
+    //   カメラの上に蓋がかぶさり、スキャンできなくなっていた。
+    //   邪魔をしない小さな案内に変え、押したときだけ一覧を開く。
+    showPendingHint();
     return;
   }
   const hit = pendingList.find(p => normFrame(p.frame_number) === f);
@@ -3398,6 +3435,7 @@ async function saveAsSeparateEntry() {
 }
 
 function retake() {
+  const _h = document.getElementById("pend-hint"); if (_h) _h.style.display = "none";
   isSaving = false;
   lockSaveButton(false);
   document.getElementById("input-form").style.display = "none";
